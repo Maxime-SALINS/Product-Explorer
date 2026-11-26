@@ -4,8 +4,254 @@ Application Android développée avec **Jetpack Compose** et **Material Design 3
 
 ## Sommaire
 
+- [TP11 : Mise à jour dynamique avec StateFlow](#tp11--mise-à-jour-dynamique-avec-stateflow)
+- [TP10 : Gestion d'un écran avec ViewModel](#tp10--gestion-dun-écran-avec-viewmodel)
 - [TP9 : « Refactorer » les composants interactifs (State Hoisting)](#tp9--refactorer-les-composants-interactifs-state-hoisting)
 - [TP8 : Rendre le catalogue interactif localement](#tp8--rendre-le-catalogue-interactif-localement)
+
+---
+
+## TP11 : Mise à jour dynamique avec StateFlow
+
+Cette étape (**TP11**) fait évoluer l'organisation du TP10 : au lieu d'exposer plusieurs propriétés séparées, le `ViewModel` expose **un seul état d'écran observable** grâce à `StateFlow`.
+
+### Objectif de l'étape
+
+- représenter l'état complet de l'écran dans **un seul objet** (`ProductCatalogUiState`) ;
+- exposer cet état avec un **`StateFlow`** ;
+- le collecter dans l'UI avec **`collectAsState()`** ;
+- mettre à jour l'écran automatiquement à chaque changement d'état.
+
+> Le ViewModel publie un état. Compose observe cet état. L'interface se met à jour quand l'état change.
+
+### Ce qui a changé
+
+| Avant (TP10) | Après (TP11) |
+|---|---|
+| Plusieurs propriétés : `searchQuery`, `showOnlyInStock`, `favoriteProductIds`, `filteredProducts`, `categories` | Un seul état : `uiState: StateFlow<ProductCatalogUiState>` |
+| `mutableStateOf` + `private set` dans le ViewModel | `MutableStateFlow` privé + `asStateFlow()` public |
+| `filteredProducts` recalculée à la lecture (`get()`) | Liste `products` recalculée dans chaque action via `filterProducts(...)` |
+| Le container lisait directement le ViewModel | Le container collecte `uiState` avec `collectAsState()` |
+
+### `ProductCatalogUiState`
+
+Classe qui décrit **l'état courant de l'interface** (sans logique) :
+
+```kotlin
+data class ProductCatalogUiState(
+    val products: List<ProductUi> = emptyList(),
+    val categories: List<String> = emptyList(),
+    val searchQuery: String = "",
+    val showOnlyInStock: Boolean = false,
+    val favoriteProductIds: List<Int> = emptyList()
+)
+```
+
+### `ProductCatalogViewModel` avec `StateFlow`
+
+```kotlin
+private val _uiState = MutableStateFlow(
+    ProductCatalogUiState(
+        products = allProducts,
+        categories = allCategories
+    )
+)
+val uiState: StateFlow<ProductCatalogUiState> = _uiState.asStateFlow()
+```
+
+- `_uiState` est **privé** : seul le ViewModel modifie l'état.
+- `uiState` est **public** : l'interface peut seulement l'observer.
+- `filterProducts(searchQuery, showOnlyInStock)` : fonction privée qui reçoit des valeurs et retourne une nouvelle liste filtrée.
+- Chaque action produit une **nouvelle copie** de l'état avec `_uiState.update { currentState -> currentState.copy(...) }` :
+  - `onSearchQueryChange` met à jour `searchQuery` et `products` ;
+  - `onToggleStockFilter` met à jour `showOnlyInStock` et `products` ;
+  - `onFavoriteClick` crée une nouvelle liste de favoris.
+
+### `ProductCatalogContainer`
+
+```kotlin
+val uiState by viewModel.uiState.collectAsState()
+
+ProductCatalogScreen(
+    products = uiState.products,
+    categories = uiState.categories,
+    searchQuery = uiState.searchQuery,
+    onSearchQueryChange = viewModel::onSearchQueryChange,
+    showOnlyInStock = uiState.showOnlyInStock,
+    onToggleStockFilter = viewModel::onToggleStockFilter,
+    favoriteProductIds = uiState.favoriteProductIds,
+    onFavoriteClick = viewModel::onFavoriteClick,
+    onProductClick = onProductClick,
+    modifier = modifier
+)
+```
+
+`ProductCatalogScreen` et `ProductListItem` **ne changent pas** : l'écran reste stateless et ne connaît pas `StateFlow`. `MainActivity` et les previews ne changent pas non plus.
+
+### Architecture
+
+```
+ProductCatalogViewModel   → expose StateFlow<ProductCatalogUiState>
+└── ProductCatalogContainer   → collectAsState()
+    └── ProductCatalogScreen      → affiche les valeurs (stateless)
+        └── ProductListItem       → affiche un produit
+```
+
+### Concepts abordés
+
+| Notion | Rôle |
+|---|---|
+| `MutableStateFlow` | Stocke l'état dans le ViewModel |
+| `StateFlow` | Expose l'état en lecture seule à l'interface |
+| `ProductCatalogUiState` | Représente l'état complet de l'écran |
+| `collectAsState()` | Transforme le `StateFlow` en état Compose |
+| `update` + `copy` | Produisent une nouvelle version de l'état à chaque action |
+
+### Scénarios de test
+
+1. Le catalogue s'affiche.
+2. La recherche filtre les produits.
+3. Le filtre « en stock » fonctionne.
+4. Les favoris changent au clic.
+5. Le nombre de produits affichés se met à jour.
+6. Les previews claire et sombre compilent.
+
+Le comportement est **identique** à celui du TP10 : seule l'organisation de l'état change.
+
+### Suite du fil rouge
+
+À ce stade, les données restent **locales**. Cette organisation pourra être réutilisée avec des sources de données plus avancées.
+
+---
+
+## TP10 : Gestion d'un écran avec ViewModel
+
+Cette étape (**TP10**) déplace l'état principal de l'écran catalogue dans un **ViewModel**, afin que le composable ne s'occupe plus que de l'affichage.
+
+### Objectif de l'étape
+
+Un `ViewModel` conserve et gère les données utilisées par un écran. Il gère ici :
+
+- le texte de recherche ;
+- le filtre « produits en stock » ;
+- les favoris ;
+- la liste filtrée ;
+- les actions de l'utilisateur.
+
+Il conserve aussi ses données lorsque l'écran est recréé (ex. rotation).
+
+> Le composable affiche l'état, tandis que le ViewModel gère cet état.
+
+### Ce qui n'a pas changé
+
+Les données locales, `ProductUi`, `sampleProducts()`, `sampleCategories()`, `ProductCatalogScreen`, `ProductListItem` et le thème Material 3.
+
+### Dépendance ViewModel Compose
+
+Pour utiliser `viewModel()`, la dépendance `lifecycle-viewmodel-compose` a été ajoutée via le Version Catalog :
+
+```toml
+# gradle/libs.versions.toml
+[libraries]
+androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
+```
+
+```kotlin
+// app/build.gradle.kts
+implementation(libs.androidx.lifecycle.viewmodel.compose)
+```
+
+### `ProductCatalogViewModel`
+
+Le ViewModel possède :
+
+- `allProducts` (privé) : la liste complète ;
+- `categories` : les catégories exposées à l'écran ;
+- `searchQuery`, `showOnlyInStock`, `favoriteProductIds` : états en `mutableStateOf` avec `private set` (seul le ViewModel peut les modifier) ;
+- `filteredProducts` : propriété calculée à partir de l'état courant ;
+- `onSearchQueryChange`, `onToggleStockFilter`, `onFavoriteClick` : fonctions qui représentent les **intentions de l'utilisateur**.
+
+### `ProductCatalogContainer`
+
+Il ne contient plus aucun état : il récupère le ViewModel avec `viewModel()` et transmet ses données à l'écran stateless.
+
+```kotlin
+@Composable
+fun ProductCatalogContainer(
+    onProductClick: (ProductUi) -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: ProductCatalogViewModel = viewModel()
+) {
+    ProductCatalogScreen(
+        products = viewModel.filteredProducts,
+        categories = viewModel.categories,
+        searchQuery = viewModel.searchQuery,
+        onSearchQueryChange = viewModel::onSearchQueryChange,
+        showOnlyInStock = viewModel.showOnlyInStock,
+        onToggleStockFilter = viewModel::onToggleStockFilter,
+        favoriteProductIds = viewModel.favoriteProductIds,
+        onFavoriteClick = viewModel::onFavoriteClick,
+        onProductClick = onProductClick,
+        modifier = modifier
+    )
+}
+```
+
+### `MainActivity`
+
+`MainActivity` ne transmet plus les produits ni les catégories :
+
+```kotlin
+ProductCatalogContainer(
+    onProductClick = {},
+    modifier = Modifier.padding(innerPadding)
+)
+```
+
+### Architecture
+
+```
+MainActivity
+└── ProductCatalogContainer       → relie le ViewModel à Compose
+    └── ProductCatalogViewModel   → possède l'état de l'écran
+        └── ProductCatalogScreen  → affiche l'interface (stateless)
+            └── ProductListItem   → affiche un produit
+```
+
+### Prévisualisations
+
+Les previews affichent le composable **stateless** `ProductCatalogScreen`, pour ne pas dépendre d'un ViewModel :
+
+- `ProductCatalogScreenLightPreview` : thème clair ;
+- `ProductCatalogScreenDarkPreview` : thème sombre (recherche « audio », filtre stock actif, favori n°2) ;
+- `ProductCatalogScreenStatelessPreview` : écran stateless avec valeurs fournies directement.
+
+> Ces previews servent à vérifier le **rendu**. Leurs callbacks sont vides (`{}`), donc le mode interactif ne modifie rien : la logique du ViewModel se teste en lançant l'application.
+
+### Concepts abordés
+
+| Notion | Rôle |
+|---|---|
+| `ViewModel` | Conserve et gère l'état d'un écran, survit à la rotation |
+| `viewModel()` | Récupère le ViewModel depuis un composable |
+| `private set` | Seul le ViewModel modifie l'état |
+| Intentions utilisateur | Les fonctions `onXxx` reçoivent les événements de l'UI |
+
+### Scénarios de test
+
+1. Saisir une recherche.
+2. Effacer la recherche.
+3. Activer le filtre stock.
+4. Désactiver le filtre stock.
+5. Ajouter un produit aux favoris.
+6. Retirer un produit des favoris.
+7. Tourner l'écran sur un émulateur ou un téléphone.
+
+Le comportement est **identique** à celui du TP9 : l'état n'est plus stocké dans les composables mais dans le ViewModel.
+
+### Suite du fil rouge
+
+Prochaine étape : représenter l'état de l'écran avec **StateFlow** (voir TP11).
 
 ---
 
