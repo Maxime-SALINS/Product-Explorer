@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,30 +19,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.productexplorer.ui.theme.ProductExplorerTheme
-import androidx.compose.foundation.background
-import androidx.compose.material3.CardDefaults
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.remember
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,8 +51,6 @@ class MainActivity : ComponentActivity() {
             ProductExplorerTheme {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
                     ProductCatalogContainer(
-                        products = sampleProducts(),
-                        categories = sampleCategories(),
                         onProductClick = {},
                         modifier = Modifier.padding(innerPadding)
                     )
@@ -62,6 +60,144 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+//----------------------------------------
+// Data
+//----------------------------------------
+data class ProductUi(
+    val id: Int,
+    val title: String,
+    val brand: String,
+    val category: String,
+    val description: String,
+    val price: Double,
+    val discountPercentage: Double,
+    val rating: Double,
+    val stock: Int,
+    val warrantyInformation: String,
+    val shippingInformation: String
+)
+fun sampleProduct(): ProductUi {
+    return ProductUi(
+        id = 1,
+        title = "Smartphone Toto X",
+        brand = "TotoTech",
+        category = "Smartphones",
+        description = "Un smartphone léger avec un écran lumineux, une bonne autonomie et un design moderne.",
+        price = 699.99,
+        discountPercentage = 12.5,
+        rating = 4.6,
+        stock = 34,
+        warrantyInformation = "Garantie constructeur : 2 ans",
+        shippingInformation = "Livraison estimée : 3 à 5 jours ouvrés"
+    )
+}
+fun sampleProductOutOfStock(): ProductUi {
+    return ProductUi(
+        id = 2,
+        title = "Casque Audio Pulse",
+        brand = "SoundPeak",
+        category = "Audio",
+        description = "Un casque confortable conçu pour écouter de la musique, " +
+                "suivre des cours en ligne et travailler dans de bonnes conditions.",
+        price = 129.99,
+        discountPercentage = 8.0,
+        rating = 4.2,
+        stock = 0,
+        warrantyInformation = "Garantie constructeur : 1 an",
+        shippingInformation = "Produit temporairement indisponible"
+    )
+}
+
+fun sampleProducts(): List<ProductUi> {
+    return listOf(
+        sampleProduct(),
+        ProductUi(
+            id = 2,
+            title = "Casque Audio Pulse",
+            brand = "SoundPeak",
+            category = "Audio",
+            description = "Un casque confortable pour écouter de la musique et travailler dans de bonnes conditions.",
+            price = 129.99,
+            discountPercentage = 8.0,
+            rating = 4.2,
+            stock = 0,
+            warrantyInformation = "Garantie constructeur : 1 an",
+            shippingInformation = "Produit temporairement indisponible"
+        ),
+        ProductUi(
+            id = 3,
+            title = "Montre Connectée FitTime",
+            brand = "FitTime",
+            category = "Wearables",
+            description = "Une montre connectée simple pour suivre l’activité quotidienne.",
+            price = 89.99,
+            discountPercentage = 15.0,
+            rating = 4.4,
+            stock = 18,
+            warrantyInformation = "Garantie constructeur : 2 ans",
+            shippingInformation = "Livraison estimée : 2 à 4 jours ouvrés"
+        ),
+        ProductUi(
+            id = 4,
+            title = "Enceinte Mini Boom",
+            brand = "BoomSound",
+            category = "Audio",
+            description = "Une enceinte compacte pour écouter de la musique à la maison ou en déplacement.",
+            price = 59.99,
+            discountPercentage = 5.0,
+            rating = 4.1,
+            stock = 52,
+            warrantyInformation = "Garantie constructeur : 1 an",
+            shippingInformation = "Livraison estimée : 3 jours ouvrés"
+        )
+    )
+}
+
+fun sampleCategories(): List<String> {
+    return listOf("Smartphones", "Audio", "Wearables", "Maison")
+}
+
+//----------------------------------------
+// Class ViewModel
+//----------------------------------------
+class ProductCatalogViewModel : ViewModel() {
+    private val allProducts: List<ProductUi> = sampleProducts()
+
+    val categories: List<String> = sampleCategories()
+    var searchQuery by mutableStateOf("")
+        private set
+    var showOnlyInStock by mutableStateOf(false)
+        private set
+    var favoriteProductIds by mutableStateOf(listOf<Int>())
+        private set
+    val filteredProducts: List<ProductUi>
+        get() = allProducts.filter { product ->
+            val matchesSearch =
+                product.title.contains(searchQuery, ignoreCase = true) ||
+                        product.brand.contains(searchQuery, ignoreCase = true) ||
+                        product.category.contains(searchQuery, ignoreCase = true)
+            val matchesStock =
+                !showOnlyInStock || product.stock > 0
+            matchesSearch && matchesStock
+        }
+    fun onSearchQueryChange(newValue: String) {
+        searchQuery = newValue
+    }
+    fun onToggleStockFilter() {
+        showOnlyInStock = !showOnlyInStock
+    }
+    fun onFavoriteClick(productId: Int) {
+        favoriteProductIds = if (favoriteProductIds.contains(productId)) {
+            favoriteProductIds - productId
+        } else {
+            favoriteProductIds + productId
+        }
+    }
+}
+
+//----------------------------------------
+// Composable
+//----------------------------------------
 @Composable
 fun ProductDetailScreen(
     product: ProductUi,
@@ -472,56 +608,19 @@ fun DailyOfferBox(
 
 @Composable
 fun ProductCatalogContainer(
-    products: List<ProductUi>,
-    categories: List<String>,
     onProductClick: (ProductUi) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    viewModel: ProductCatalogViewModel = viewModel()
 ) {
-    var searchQuery by rememberSaveable {
-        mutableStateOf("")
-    }
-    var showOnlyInStock by rememberSaveable {
-        mutableStateOf(false)
-    }
-    var favoriteProductIds by rememberSaveable {
-        mutableStateOf(listOf<Int>())
-    }
-
-    val filteredProducts = remember(products, searchQuery, showOnlyInStock) {
-        products.filter { product ->
-            val matchesSearch =
-                product.title.contains(searchQuery, ignoreCase = true) ||
-                        product.brand.contains(searchQuery, ignoreCase = true) ||
-                        product.category.contains(searchQuery, ignoreCase = true)
-            val matchesStock =
-                !showOnlyInStock || product.stock > 0
-            matchesSearch && matchesStock
-        }
-    }
-
-    fun toggleFavorite(productId: Int) {
-        favoriteProductIds = if (favoriteProductIds.contains(productId)) {
-            favoriteProductIds - productId
-        } else {
-            favoriteProductIds + productId
-        }
-    }
-
     ProductCatalogScreen(
-        products = filteredProducts,
-        categories = categories,
-        searchQuery = searchQuery,
-        onSearchQueryChange = { newValue ->
-            searchQuery = newValue
-        },
-        showOnlyInStock = showOnlyInStock,
-        onToggleStockFilter = {
-            showOnlyInStock = !showOnlyInStock
-        },
-        favoriteProductIds = favoriteProductIds,
-        onFavoriteClick = { productId ->
-            toggleFavorite(productId)
-        },
+        products = viewModel.filteredProducts,
+        categories = viewModel.categories,
+        searchQuery = viewModel.searchQuery,
+        onSearchQueryChange = viewModel::onSearchQueryChange,
+        showOnlyInStock = viewModel.showOnlyInStock,
+        onToggleStockFilter = viewModel::onToggleStockFilter,
+        favoriteProductIds = viewModel.favoriteProductIds,
+        onFavoriteClick = viewModel::onFavoriteClick,
         onProductClick = onProductClick,
         modifier = modifier
     )
@@ -680,6 +779,10 @@ fun CategoryRow(
     }
 }
 
+//----------------------------------------
+// Preview
+//----------------------------------------
+
 @Preview(showBackground = true)
 @Composable
 fun ProductDetailScreenPreview() {
@@ -736,11 +839,17 @@ fun ProductCatalogScreenStatelessPreview() {
     name = "Catalogue - Light Theme"
 )
 @Composable
-fun ProductCatalogContainerLightPreview() {
+fun ProductCatalogScreenLightPreview() {
     ProductExplorerTheme(darkTheme = false) {
-        ProductCatalogContainer(
+        ProductCatalogScreen(
             products = sampleProducts(),
             categories = sampleCategories(),
+            searchQuery = "",
+            onSearchQueryChange = {},
+            showOnlyInStock = false,
+            onToggleStockFilter = {},
+            favoriteProductIds = listOf(1),
+            onFavoriteClick = {},
             onProductClick = {}
         )
     }
@@ -751,106 +860,18 @@ fun ProductCatalogContainerLightPreview() {
     name = "Catalogue - Dark Theme"
 )
 @Composable
-fun ProductCatalogContainerDarkPreview() {
+fun ProductCatalogScreenDarkPreview() {
     ProductExplorerTheme(darkTheme = true) {
-        ProductCatalogContainer(
+        ProductCatalogScreen(
             products = sampleProducts(),
             categories = sampleCategories(),
+            searchQuery = "audio",
+            onSearchQueryChange = {},
+            showOnlyInStock = true,
+            onToggleStockFilter = {},
+            favoriteProductIds = listOf(2),
+            onFavoriteClick = {},
             onProductClick = {}
         )
     }
-}
-
-data class ProductUi(
-    val id: Int,
-    val title: String,
-    val brand: String,
-    val category: String,
-    val description: String,
-    val price: Double,
-    val discountPercentage: Double,
-    val rating: Double,
-    val stock: Int,
-    val warrantyInformation: String,
-    val shippingInformation: String
-)
-fun sampleProduct(): ProductUi {
-    return ProductUi(
-        id = 1,
-        title = "Smartphone Toto X",
-        brand = "TotoTech",
-        category = "Smartphones",
-        description = "Un smartphone léger avec un écran lumineux, une bonne autonomie et un design moderne.",
-        price = 699.99,
-        discountPercentage = 12.5,
-        rating = 4.6,
-        stock = 34,
-        warrantyInformation = "Garantie constructeur : 2 ans",
-        shippingInformation = "Livraison estimée : 3 à 5 jours ouvrés"
-    )
-}
-fun sampleProductOutOfStock(): ProductUi {
-    return ProductUi(
-        id = 2,
-        title = "Casque Audio Pulse",
-        brand = "SoundPeak",
-        category = "Audio",
-        description = "Un casque confortable conçu pour écouter de la musique, " +
-                "suivre des cours en ligne et travailler dans de bonnes conditions.",
-        price = 129.99,
-        discountPercentage = 8.0,
-        rating = 4.2,
-        stock = 0,
-        warrantyInformation = "Garantie constructeur : 1 an",
-        shippingInformation = "Produit temporairement indisponible"
-    )
-}
-
-fun sampleProducts(): List<ProductUi> {
-    return listOf(
-        sampleProduct(),
-        ProductUi(
-            id = 2,
-            title = "Casque Audio Pulse",
-            brand = "SoundPeak",
-            category = "Audio",
-            description = "Un casque confortable pour écouter de la musique et travailler dans de bonnes conditions.",
-            price = 129.99,
-            discountPercentage = 8.0,
-            rating = 4.2,
-            stock = 0,
-            warrantyInformation = "Garantie constructeur : 1 an",
-            shippingInformation = "Produit temporairement indisponible"
-        ),
-        ProductUi(
-            id = 3,
-            title = "Montre Connectée FitTime",
-            brand = "FitTime",
-            category = "Wearables",
-            description = "Une montre connectée simple pour suivre l’activité quotidienne.",
-            price = 89.99,
-            discountPercentage = 15.0,
-            rating = 4.4,
-            stock = 18,
-            warrantyInformation = "Garantie constructeur : 2 ans",
-            shippingInformation = "Livraison estimée : 2 à 4 jours ouvrés"
-        ),
-        ProductUi(
-            id = 4,
-            title = "Enceinte Mini Boom",
-            brand = "BoomSound",
-            category = "Audio",
-            description = "Une enceinte compacte pour écouter de la musique à la maison ou en déplacement.",
-            price = 59.99,
-            discountPercentage = 5.0,
-            rating = 4.1,
-            stock = 52,
-            warrantyInformation = "Garantie constructeur : 1 an",
-            shippingInformation = "Livraison estimée : 3 jours ouvrés"
-        )
-    )
-}
-
-fun sampleCategories(): List<String> {
-    return listOf("Smartphones", "Audio", "Wearables", "Maison")
 }
