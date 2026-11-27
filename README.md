@@ -118,6 +118,65 @@ ProductCatalogViewModel   → expose StateFlow<ProductCatalogUiState>
 
 Le comportement est **identique** à celui du TP10 : seule l'organisation de l'état change.
 
+### Fonctionnalités supplémentaires (TP11, en autonomie)
+
+En plus du TP guidé, quatre améliorations ont été ajoutées et **intégrées à la gestion de l'état avec `StateFlow`**.
+
+| Fonctionnalité | Description |
+|---|---|
+| Filtre « Favoris » | N'affiche que les produits favoris |
+| Filtre par catégorie | Chips cliquables, avec une chip « Toutes » pour retirer le filtre |
+| Tri par prix | Chip « Prix » qui alterne : aucun → croissant ↑ → décroissant ↓ → aucun |
+| Interface plus soignée | Cœur sur chaque produit et carte « Recherche et filtres » |
+
+#### Nouvel état
+
+```kotlin
+enum class PriceSortOrder { NONE, ASCENDING, DESCENDING }
+
+data class ProductCatalogUiState(
+    val products: List<ProductUi> = emptyList(),
+    val categories: List<String> = emptyList(),
+    val searchQuery: String = "",
+    val showOnlyInStock: Boolean = false,
+    val favoriteProductIds: List<Int> = emptyList(),
+    val showOnlyFavorites: Boolean = false,
+    val selectedCategory: String? = null,
+    val priceSortOrder: PriceSortOrder = PriceSortOrder.NONE
+)
+```
+
+#### Recalcul centralisé dans le ViewModel
+
+Comme plusieurs critères se combinent (recherche, stock, favoris, catégorie, tri), la liste affichée est recalculée **à un seul endroit** :
+
+```kotlin
+private fun buildVisibleProducts(state: ProductCatalogUiState): List<ProductUi> { /* filtres puis tri par prix */ }
+
+private fun updateState(transform: (ProductCatalogUiState) -> ProductCatalogUiState) {
+    _uiState.update { currentState ->
+        val newState = transform(currentState)
+        newState.copy(products = buildVisibleProducts(newState))
+    }
+}
+```
+
+Chaque action passe par `updateState` : `onSearchQueryChange`, `onToggleStockFilter`, `onToggleFavoritesFilter`, `onCategorySelected(category)`, `onPriceSortClick()` et `onFavoriteClick(productId)`. Ainsi, retirer un favori alors que le filtre « Favoris » est actif fait disparaître le produit de la liste.
+
+#### Interface
+
+- **Cœur de favori** : dans `ProductListItem`, un `IconButton` remplace le bouton texte. Cœur vide (`FavoriteBorder`) si le produit n'est pas favori, cœur plein rouge (`Favorite`) sinon.
+- **`FiltersCard`** : une `Card` qui regroupe le champ de recherche (avec icône), les `FilterChip` « En stock », « Favoris » et « Prix », un séparateur, puis les catégories.
+- **État vide** : un message s'affiche quand aucun produit ne correspond à la sélection.
+- `ProductCatalogScreen` reste **stateless** : elle reçoit simplement de nouveaux paramètres et callbacks, et les previews sont mises à jour en conséquence.
+
+#### Scénarios de test supplémentaires
+
+1. Activer « Favoris », puis retirer un favori : le produit disparaît.
+2. Choisir une catégorie, puis taper une recherche : les deux filtres s'appliquent ensemble.
+3. Cliquer sur « Prix » plusieurs fois : les trois états du tri s'enchaînent.
+4. Combiner les filtres jusqu'à n'avoir aucun résultat : le message d'état vide s'affiche.
+
 ### Suite du fil rouge
 
 À ce stade, les données restent **locales**. Cette organisation pourra être réutilisée avec des sources de données plus avancées.

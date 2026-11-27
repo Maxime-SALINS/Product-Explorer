@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,16 +16,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -160,12 +170,21 @@ fun sampleCategories(): List<String> {
     return listOf("Smartphones", "Audio", "Wearables", "Maison")
 }
 
+enum class PriceSortOrder {
+    NONE,
+    ASCENDING,
+    DESCENDING
+}
+
 data class ProductCatalogUiState(
     val products: List<ProductUi> = emptyList(),
     val categories: List<String> = emptyList(),
     val searchQuery: String = "",
     val showOnlyInStock: Boolean = false,
-    val favoriteProductIds: List<Int> = emptyList()
+    val favoriteProductIds: List<Int> = emptyList(),
+    val showOnlyFavorites: Boolean = false,
+    val selectedCategory: String? = null,
+    val priceSortOrder: PriceSortOrder = PriceSortOrder.NONE
 )
 
 //----------------------------------------
@@ -181,42 +200,72 @@ class ProductCatalogViewModel : ViewModel() {
         )
     )
     val uiState: StateFlow<ProductCatalogUiState> = _uiState.asStateFlow()
-    private fun filterProducts(searchQuery: String, showOnlyInStock: Boolean): List<ProductUi> {
-        return allProducts.filter { product ->
+
+    // Calcule la liste affichée à partir de TOUS les critères de l'état :
+    // recherche, stock, favoris, catégorie, puis tri par prix.
+    private fun buildVisibleProducts(state: ProductCatalogUiState): List<ProductUi> {
+        val filtered = allProducts.filter { product ->
             val matchesSearch =
-                product.title.contains(searchQuery, ignoreCase = true) ||
-                        product.brand.contains(searchQuery, ignoreCase = true) ||
-                        product.category.contains(searchQuery, ignoreCase = true)
+                product.title.contains(state.searchQuery, ignoreCase = true) ||
+                        product.brand.contains(state.searchQuery, ignoreCase = true) ||
+                        product.category.contains(state.searchQuery, ignoreCase = true)
             val matchesStock =
-                !showOnlyInStock || product.stock > 0
-            matchesSearch && matchesStock
+                !state.showOnlyInStock || product.stock > 0
+            val matchesFavorite =
+                !state.showOnlyFavorites || state.favoriteProductIds.contains(product.id)
+            val matchesCategory =
+                state.selectedCategory == null || product.category == state.selectedCategory
+            matchesSearch && matchesStock && matchesFavorite && matchesCategory
+        }
+        return when (state.priceSortOrder) {
+            PriceSortOrder.NONE -> filtered
+            PriceSortOrder.ASCENDING -> filtered.sortedBy { it.price }
+            PriceSortOrder.DESCENDING -> filtered.sortedByDescending { it.price }
         }
     }
-    fun onSearchQueryChange(newValue: String) {
+
+    // Applique une modification, puis recalcule la liste affichée.
+    private fun updateState(transform: (ProductCatalogUiState) -> ProductCatalogUiState) {
         _uiState.update { currentState ->
-            currentState.copy(
-                searchQuery = newValue,
-                products = filterProducts(
-                    searchQuery = newValue,
-                    showOnlyInStock = currentState.showOnlyInStock
-                )
-            )
+            val newState = transform(currentState)
+            newState.copy(products = buildVisibleProducts(newState))
+        }
+    }
+
+    fun onSearchQueryChange(newValue: String) {
+        updateState { currentState ->
+            currentState.copy(searchQuery = newValue)
         }
     }
     fun onToggleStockFilter() {
-        _uiState.update { currentState ->
-            val newShowOnlyInStock = !currentState.showOnlyInStock
-            currentState.copy(
-                showOnlyInStock = newShowOnlyInStock,
-                products = filterProducts(
-                    searchQuery = currentState.searchQuery,
-                    showOnlyInStock = newShowOnlyInStock
-                )
-            )
+        updateState { currentState ->
+            currentState.copy(showOnlyInStock = !currentState.showOnlyInStock)
+        }
+    }
+    fun onToggleFavoritesFilter() {
+        updateState { currentState ->
+            currentState.copy(showOnlyFavorites = !currentState.showOnlyFavorites)
+        }
+    }
+    fun onCategorySelected(category: String?) {
+        updateState { currentState ->
+            currentState.copy(selectedCategory = category)
+        }
+    }
+    fun onPriceSortClick() {
+        updateState { currentState ->
+            val newOrder = when (currentState.priceSortOrder) {
+                PriceSortOrder.NONE -> PriceSortOrder.ASCENDING
+                PriceSortOrder.ASCENDING -> PriceSortOrder.DESCENDING
+                PriceSortOrder.DESCENDING -> PriceSortOrder.NONE
+            }
+            currentState.copy(priceSortOrder = newOrder)
         }
     }
     fun onFavoriteClick(productId: Int) {
-        _uiState.update { currentState ->
+        // La liste est aussi recalculée : si le filtre "Favoris uniquement" est actif,
+        // retirer un favori doit faire disparaître le produit de l'écran.
+        updateState { currentState ->
             val newFavoriteIds =
                 if (currentState.favoriteProductIds.contains(productId)) {
                     currentState.favoriteProductIds - productId
@@ -562,15 +611,28 @@ fun ProductQuickInfoRow(
     }
 }
 
+// selected et onClick sont optionnels : l'écran d'accueil continue d'utiliser
+// CategoryChip(label = ...) sans changement.
 @Composable
 fun CategoryChip(
     label: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    onClick: (() -> Unit)? = null
 ) {
+    val clickableModifier = if (onClick != null) {
+        modifier.clickable(onClick = onClick)
+    } else {
+        modifier
+    }
     Surface(
-        modifier = modifier,
+        modifier = clickableModifier,
         shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.secondary,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.secondary
+        },
         contentColor = MaterialTheme.colorScheme.onPrimary
     ) {
         Text(
@@ -655,6 +717,12 @@ fun ProductCatalogContainer(
         onSearchQueryChange = viewModel::onSearchQueryChange,
         showOnlyInStock = uiState.showOnlyInStock,
         onToggleStockFilter = viewModel::onToggleStockFilter,
+        showOnlyFavorites = uiState.showOnlyFavorites,
+        onToggleFavoritesFilter = viewModel::onToggleFavoritesFilter,
+        selectedCategory = uiState.selectedCategory,
+        onCategorySelected = viewModel::onCategorySelected,
+        priceSortOrder = uiState.priceSortOrder,
+        onPriceSortClick = viewModel::onPriceSortClick,
         favoriteProductIds = uiState.favoriteProductIds,
         onFavoriteClick = viewModel::onFavoriteClick,
         onProductClick = onProductClick,
@@ -670,6 +738,12 @@ fun ProductCatalogScreen(
     onSearchQueryChange: (String) -> Unit,
     showOnlyInStock: Boolean,
     onToggleStockFilter: () -> Unit,
+    showOnlyFavorites: Boolean,
+    onToggleFavoritesFilter: () -> Unit,
+    selectedCategory: String?,
+    onCategorySelected: (String?) -> Unit,
+    priceSortOrder: PriceSortOrder,
+    onPriceSortClick: () -> Unit,
     favoriteProductIds: List<Int>,
     onFavoriteClick: (Int) -> Unit,
     onProductClick: (ProductUi) -> Unit,
@@ -697,27 +771,19 @@ fun ProductCatalogScreen(
             )
         }
         item {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                label = {
-                    Text(text = "Rechercher un produit")
-                },
-                modifier = Modifier.fillMaxWidth()
+            FiltersCard(
+                searchQuery = searchQuery,
+                onSearchQueryChange = onSearchQueryChange,
+                showOnlyInStock = showOnlyInStock,
+                onToggleStockFilter = onToggleStockFilter,
+                showOnlyFavorites = showOnlyFavorites,
+                onToggleFavoritesFilter = onToggleFavoritesFilter,
+                priceSortOrder = priceSortOrder,
+                onPriceSortClick = onPriceSortClick,
+                categories = categories,
+                selectedCategory = selectedCategory,
+                onCategorySelected = onCategorySelected
             )
-        }
-        item {
-            Button(
-                onClick = onToggleStockFilter
-            ) {
-                Text(
-                    text = if (showOnlyInStock) {
-                        "Afficher tous les produits"
-                    } else {
-                        "Afficher uniquement les produits en stock"
-                    }
-                )
-            }
         }
         item {
             Text(
@@ -725,8 +791,14 @@ fun ProductCatalogScreen(
                 style = MaterialTheme.typography.bodyMedium
             )
         }
-        item {
-            CategoryRow(categories = categories)
+        if (products.isEmpty()) {
+            item {
+                Text(
+                    text = "Aucun produit ne correspond à votre sélection.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
         }
         items(
             items = products,
@@ -741,6 +813,116 @@ fun ProductCatalogScreen(
                 onClick = {
                     onProductClick(product)
                 }
+            )
+        }
+    }
+}
+
+// Carte regroupant la recherche, les filtres rapides, le tri et les catégories.
+@Composable
+fun FiltersCard(
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    showOnlyInStock: Boolean,
+    onToggleStockFilter: () -> Unit,
+    showOnlyFavorites: Boolean,
+    onToggleFavoritesFilter: () -> Unit,
+    priceSortOrder: PriceSortOrder,
+    onPriceSortClick: () -> Unit,
+    categories: List<String>,
+    selectedCategory: String?,
+    onCategorySelected: (String?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Recherche et filtres",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                label = { Text(text = "Rechercher un produit") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null
+                    )
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    FilterChip(
+                        selected = showOnlyInStock,
+                        onClick = onToggleStockFilter,
+                        label = { Text(text = "En stock") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize)
+                            )
+                        }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = showOnlyFavorites,
+                        onClick = onToggleFavoritesFilter,
+                        label = { Text(text = "Favoris") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (showOnlyFavorites) {
+                                    Icons.Default.Favorite
+                                } else {
+                                    Icons.Default.FavoriteBorder
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize)
+                            )
+                        }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = priceSortOrder != PriceSortOrder.NONE,
+                        onClick = onPriceSortClick,
+                        label = {
+                            Text(
+                                text = when (priceSortOrder) {
+                                    PriceSortOrder.NONE -> "Prix"
+                                    PriceSortOrder.ASCENDING -> "Prix ↑"
+                                    PriceSortOrder.DESCENDING -> "Prix ↓"
+                                }
+                            )
+                        }
+                    )
+                }
+            }
+            HorizontalDivider()
+            Text(
+                text = "Catégorie",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.secondary
+            )
+            CategoryRow(
+                categories = categories,
+                selectedCategory = selectedCategory,
+                onCategorySelected = onCategorySelected
             )
         }
     }
@@ -767,16 +949,43 @@ fun ProductListItem(
         Column(
             modifier = Modifier.padding(16.dp)
         ) {
-            Text(
-                text = product.title,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = product.brand,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.secondary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = product.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = product.brand,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                // Cœur plein = favori, cœur vide = non favori
+                IconButton(onClick = onFavoriteClick) {
+                    Icon(
+                        imageVector = if (isFavorite) {
+                            Icons.Default.Favorite
+                        } else {
+                            Icons.Default.FavoriteBorder
+                        },
+                        contentDescription = if (isFavorite) {
+                            "Retirer des favoris"
+                        } else {
+                            "Ajouter aux favoris"
+                        },
+                        tint = if (isFavorite) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = "${product.price} € • ★ ${product.rating}",
@@ -784,15 +993,6 @@ fun ProductListItem(
                 color = MaterialTheme.colorScheme.primary
             )
             Spacer(modifier = Modifier.height(8.dp))
-            Button(onClick = onFavoriteClick) {
-                Text(
-                    text = if (isFavorite) {
-                        "Retirer des favoris"
-                    } else {
-                        "Ajouter aux favoris"
-                    }
-                )
-            }
             Button(onClick = onClick) {
                 Text(text = "Voir le produit")
             }
@@ -800,17 +1000,31 @@ fun ProductListItem(
     }
 }
 
+// "Toutes" remet le filtre de catégorie à null (aucun filtre).
 @Composable
 fun CategoryRow(
     categories: List<String>,
+    selectedCategory: String?,
+    onCategorySelected: (String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        item {
+            CategoryChip(
+                label = "Toutes",
+                selected = selectedCategory == null,
+                onClick = { onCategorySelected(null) }
+            )
+        }
         items(categories) { category ->
-            CategoryChip(label = category)
+            CategoryChip(
+                label = category,
+                selected = selectedCategory == category,
+                onClick = { onCategorySelected(category) }
+            )
         }
     }
 }
@@ -863,6 +1077,12 @@ fun ProductCatalogScreenStatelessPreview() {
             onSearchQueryChange = {},
             showOnlyInStock = false,
             onToggleStockFilter = {},
+            showOnlyFavorites = false,
+            onToggleFavoritesFilter = {},
+            selectedCategory = null,
+            onCategorySelected = {},
+            priceSortOrder = PriceSortOrder.NONE,
+            onPriceSortClick = {},
             favoriteProductIds = listOf(1),
             onFavoriteClick = {},
             onProductClick = {}
@@ -884,6 +1104,12 @@ fun ProductCatalogScreenLightPreview() {
             onSearchQueryChange = {},
             showOnlyInStock = false,
             onToggleStockFilter = {},
+            showOnlyFavorites = false,
+            onToggleFavoritesFilter = {},
+            selectedCategory = null,
+            onCategorySelected = {},
+            priceSortOrder = PriceSortOrder.NONE,
+            onPriceSortClick = {},
             favoriteProductIds = listOf(1),
             onFavoriteClick = {},
             onProductClick = {}
@@ -905,6 +1131,12 @@ fun ProductCatalogScreenDarkPreview() {
             onSearchQueryChange = {},
             showOnlyInStock = true,
             onToggleStockFilter = {},
+            showOnlyFavorites = true,
+            onToggleFavoritesFilter = {},
+            selectedCategory = "Audio",
+            onCategorySelected = {},
+            priceSortOrder = PriceSortOrder.ASCENDING,
+            onPriceSortClick = {},
             favoriteProductIds = listOf(2),
             onFavoriteClick = {},
             onProductClick = {}
